@@ -1,0 +1,40 @@
+name: Business Card Markdown
+
+on:
+  pull_request:
+    paths:
+      - 'business-card-system/**'
+      - '.github/workflows/business-card-markdown.yml'
+      - '.github/business-card-markdown-links.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relative-links:
+    name: Check business card relative links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install link checker
+        run: npm install --prefix "$RUNNER_TEMP/markdown-tools" --no-audit --no-fund --ignore-scripts markdown-link-check@3.15.0
+      - name: Check local file links
+        # External services and Microsoft campaign tracking are outside this check.
+        # markdown-link-check checks file existence, not heading fragments.
+        shell: bash
+        run: |
+          mapfile -d '' files < <(find business-card-system -type f -name '*.md' -print0)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo 'No business card Markdown files found' >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            "$RUNNER_TEMP/markdown-tools/node_modules/.bin/markdown-link-check" \
+              --config .github/business-card-markdown-links.json "$file"
+          done
