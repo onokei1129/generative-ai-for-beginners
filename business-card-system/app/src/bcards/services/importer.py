@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -318,8 +319,33 @@ def _detect_front_back(db: Session, items: list[ImportItem]) -> None:
     db.flush()
 
 
+def claim_unregistered_item(db: Session, item_id: str, status: str) -> ImportItem | None:
+    """状態をDB上で再確認し、呼出元のトランザクション終了まで更新権を保持する。
+
+    同じ値への条件付きUPDATEでも、SQLite/PostgreSQLともに書込みロックを取る。
+    待機したリクエストは先行処理のcommit後に条件を再判定するため、古いORMの
+    キャッシュを読んで二重登録・再処理することがない。ここではcommitしない。
+    """
+    result = db.execute(
+        update(ImportItem)
+        .where(
+            ImportItem.import_item_id == item_id,
+            ImportItem.status == status,
+            ImportItem.card_id.is_(None),
+        )
+        .values(status=status)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return None
+    return db.get(ImportItem, item_id, populate_existing=True)
+
+
 def retry_item(db: Session, item: ImportItem) -> None:
     """エラーになった明細を再処理する（要件§8「障害時の再処理方法」）。"""
+    item = claim_unregistered_item(db, item.import_item_id, ITEM_ERROR)
+    if item is None:
+        raise ValueError("未登録でエラー状態の明細だけ再処理できます。")
     images = (
         db.query(CardImage)
         .filter(CardImage.import_item_id == item.import_item_id, CardImage.variant == "original")

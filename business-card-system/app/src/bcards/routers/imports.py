@@ -23,7 +23,7 @@ from ..models import (
 )
 from ..services.cards import can_edit, register_card
 from ..services.dedupe import find_candidates
-from ..services.importer import latest_ocr, retry_item
+from ..services.importer import claim_unregistered_item, latest_ocr, retry_item
 from ..services.queue import enqueue_files, queue_stats
 from ..settings_store import get_setting
 from ..web import render
@@ -155,20 +155,20 @@ def review_item(item_id: str, request: Request, db: Session = Depends(get_db), u
 
 @router.post("/imports/items/{item_id}/register")
 async def register_item(item_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    item = db.get(ImportItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404)
-
     form = dict(await request.form())
     verify_csrf(request, form.get("csrf_token"))
     action = form.get("action") or "new_person"
 
-    # 二重送信・再読み込みで同じ明細が二重に登録されないようにする
-    if item.status == ITEM_REGISTERED:
-        return RedirectResponse(
-            f"/cards/{item.card_id}?msg=この取込は既に登録済みです。", status_code=303
-        )
-    if item.status != ITEM_REVIEW:
+    # 登録・キャンセルを同じ条件付きUPDATEで排他する。commitは登録完了時だけ。
+    item = claim_unregistered_item(db, item_id, ITEM_REVIEW)
+    if item is None:
+        item = db.get(ImportItem, item_id, populate_existing=True)
+        if item is None:
+            raise HTTPException(status_code=404)
+        if item.status == ITEM_REGISTERED:
+            return RedirectResponse(
+                f"/cards/{item.card_id}?msg=この取込は既に登録済みです。", status_code=303
+            )
         return RedirectResponse(
             f"/imports/items/{item_id}?err=この明細は確認待ちではないため登録できません。", status_code=303
         )
@@ -247,7 +247,10 @@ async def retry(item_id: str, request: Request, db: Session = Depends(get_db), u
         raise HTTPException(status_code=404)
     form = dict(await request.form())
     verify_csrf(request, form.get("csrf_token"))
-    retry_item(db, item)
+    try:
+        retry_item(db, item)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     log_audit(db, request, user, "import_retry", target_type="import_item", target_id=item_id)
     db.commit()
     return RedirectResponse(f"/imports/items/{item_id}?msg=再処理しました。", status_code=303)
