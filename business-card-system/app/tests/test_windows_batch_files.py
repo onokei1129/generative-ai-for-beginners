@@ -66,6 +66,47 @@ class TestTheWayOutIsOffered:
         mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
         assert "/XD" in mover and ".venv" in mover
 
+    def test_the_mover_copies_the_whole_work_folder(self):
+        """**作業フォルダごと写す。**
+
+        `.git` は `business-card-system` の1つ上にある。`business-card-system`
+        だけを写すと、写した先が git から切り離され、版が「不明」になり、
+        **「1 準備する」で更新できなくなる**。最初はそう書いてしまっていた。
+        気づかなければ、直せない状態のまま使い続けることになる。
+        """
+        mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
+
+        assert 'set "SRC=%~dp0..\\.."' in mover, (
+            "写す元が business-card-system のままでは .git が付いてこない"
+        )
+
+    def test_the_mover_keeps_the_git_folder(self):
+        """`.git` を除外しないこと。除外すると更新できなくなる。"""
+        mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
+        excludes = mover.split("/XD", 1)[1].split("\n", 1)[0]
+
+        assert ".git" not in excludes, f"除外に .git が入っている: {excludes!r}"
+
+    def test_the_mover_checks_that_updates_will_still_work(self):
+        """写したあと、更新できる状態かを確かめること。
+
+        `.git` が付いてこなかったことに、その場で気づけるようにする。
+        """
+        mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
+
+        assert "rev-parse --short HEAD" in mover
+
+    def test_the_paths_afterwards_match_the_nested_layout(self):
+        """作業フォルダごと写すので、写した先は1段深くなる。
+
+        案内する道筋がそれに合っていないと、利用者が辿れない。
+        """
+        mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
+
+        for tail in ("business-card-system\\windows\\create-desktop-shortcuts.bat",
+                     "business-card-system\\windows\\menu.bat"):
+            assert tail in mover, f"案内の道筋が合っていない: {tail}"
+
     def test_the_mover_keeps_the_original(self):
         """**元は消さない。** 新しい場所で動くと確かめるまでの命綱。"""
         mover = (WINDOWS / "move-out-of-dropbox.bat").read_bytes().decode("cp932")
